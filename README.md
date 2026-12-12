@@ -133,7 +133,7 @@ repo-to-skill itself can be used as a skill-builder by a coding agent:
      --selection-json ./.runs/selection.json
    ```
 
-The CLI still validates every selected slug. If an agent suggests a slug that does not exist in `callable_capabilities.json`, generation fails instead of inventing a tool.
+With `--selection-json` or `--selected-slugs`, provide at least one slug. The CLI validates every selected slug against `callable_capabilities.json`. An empty selection or an unknown slug fails generation instead of falling back to automatic selection.
 
 ## Commands
 
@@ -147,6 +147,8 @@ The CLI still validates every selected slug. If an agent suggests a slug that do
 ## Safety model
 
 repo-to-skill does not modify the target repository. Keep analysis and skill output outside the target repository so generated artifacts never become accidental source changes.
+
+Use a dedicated directory for each skill. Generation only reuses a nonempty skill directory if it contains a previous repo-to-skill output of the same kind. `--install` replaces installed skills with the same directory name.
 
 Read-only repo map helpers do not use network access. Callable bundle helpers can call live HTTP systems, but only with explicit endpoint configuration and `--execute`. They do not install dependencies, do not spawn shell commands, and do not write to the target repository.
 

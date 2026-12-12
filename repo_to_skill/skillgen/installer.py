@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import shutil
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from repo_to_skill.workspace.paths import check_skill_destination
 
 # Standard cross-agent skill install locations. Claude Code discovers skills in
 # ~/.claude/skills; pi and other agents use ~/.agents/skills. Installing into
@@ -25,6 +29,7 @@ def install_skill(
     *,
     agents: list[str] | None = None,
     home: Path | None = None,
+    protected_roots: tuple[Path, ...] = (),
 ) -> list[Path]:
     """Copy a generated skill directory into agent skill locations.
 
@@ -40,15 +45,23 @@ def install_skill(
     if unknown:
         raise ValueError(f"unknown agent target(s): {', '.join(sorted(unknown))}")
 
-    slug = skill_root.name
-    installed: list[Path] = []
-    for agent in selected:
-        destination = agent_skill_root(agent, home) / slug
-        if destination.resolve() == skill_root:
-            raise ValueError("cannot install a skill onto itself")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
-            shutil.rmtree(destination)
-        shutil.copytree(skill_root, destination)
-        installed.append(destination)
-    return installed
+    destinations = [agent_skill_root(agent, home) / skill_root.name for agent in selected]
+    for destination in destinations:
+        check_skill_destination(destination, skill_root, *protected_roots)
+
+    with ExitStack() as staging, ExitStack() as rollback:
+        copies: list[tuple[Path, Path]] = []
+        for destination in destinations:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            workspace = Path(staging.enter_context(TemporaryDirectory(dir=destination.parent)))
+            incoming = shutil.copytree(skill_root, workspace / "incoming")
+            copies.append((incoming, destination))
+
+        for incoming, destination in copies:
+            if destination.exists():
+                previous = destination.rename(incoming.parent / "previous")
+                rollback.callback(previous.rename, destination)
+            incoming.rename(destination)
+            rollback.callback(destination.rename, incoming)
+        rollback.pop_all()
+    return destinations

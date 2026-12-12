@@ -182,9 +182,12 @@ def select_callable_interfaces(
     need_summary = " ".join(str(need or "").split())
     by_slug = {_slug(interface): interface for interface in interfaces if _slug(interface)}
 
-    if selected_slugs:
+    if selected_slugs is not None:
+        slugs = _dedupe([str(value).strip() for value in selected_slugs if str(value).strip()])
+        if not slugs:
+            raise ValueError("selected_slugs must contain at least one non-empty slug")
         items: list[CallableSelectionItem] = []
-        for slug in _dedupe([str(value).strip() for value in selected_slugs if str(value).strip()]):
+        for slug in slugs:
             interface = by_slug.get(slug)
             if interface is None:
                 raise ValueError(f"unknown callable interface slug: {slug}")

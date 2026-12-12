@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-import shutil
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import yaml
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from repo_to_skill.reverse.callable_capabilities import json_type_for
@@ -16,6 +16,7 @@ from repo_to_skill.skillgen.planner import (
     SkillPlan,
 )
 from repo_to_skill.skillgen.workflow_planner import TaskWorkflowPlan
+from repo_to_skill.workspace.paths import check_skill_destination
 
 
 _ABSOLUTE_PATH_PATTERNS = (
@@ -58,20 +59,38 @@ def _safe_name(value: str) -> str:
     return cleaned or "local-repository"
 
 
-def _fresh_skill_root(output_root: Path, skill_name: str) -> Path:
-    """Return a fresh concrete skill directory safely contained by output_root."""
-    skill_path = output_root / skill_name
-    if skill_path.is_symlink():
-        raise ValueError("skill output directory must not be a symlink")
-    skill_root = skill_path.resolve()
-    if skill_root == output_root:
+def _skill_root(
+    output_root: Path,
+    plan: SkillPlan | CallableSkillPlan | CallableBundlePlan | CallableCompositePlan | TaskWorkflowPlan,
+    kind: str,
+    skill_name: str | None = None,
+) -> Path:
+    """Only reuse an empty directory or a previous output of the same kind."""
+    skill_root = output_root if skill_name is None else output_root / skill_name
+    if skill_name is not None and (skill_root.parent != output_root or skill_name == ".."):
         raise ValueError("skill output directory must be inside output root")
+    check_skill_destination(skill_root, plan.target)
+    if plan.analysis_root.is_relative_to(skill_root):
+        raise ValueError(f"skill destination must not contain the analysis directory: {skill_root}")
+    if not skill_root.exists() or not any(skill_root.iterdir()):
+        return skill_root
+
+    manifest_path = skill_root / "manifest.yaml"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError(f"refusing to overwrite a skill without a generated manifest: {skill_root}")
     try:
-        skill_root.relative_to(output_root)
-    except ValueError as exc:
-        raise ValueError("skill output directory must be inside output root") from exc
-    if skill_root.exists():
-        shutil.rmtree(skill_root)
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid existing skill manifest: {manifest_path}") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError(f"invalid existing skill manifest: {manifest_path}")
+    generator = manifest.get("generated_by")
+    if isinstance(generator, dict):
+        generator = generator.get("tool")
+    if generator != "repo-to-skill" or manifest.get("kind", "repo-map") != kind:
+        raise ValueError(f"refusing to overwrite a different skill: {skill_root}")
+    if any(path.is_symlink() for path in skill_root.rglob("*")):
+        raise ValueError(f"skill output must not contain symlinks: {skill_root}")
     return skill_root
 
 
@@ -350,7 +369,7 @@ def _key_paths(profile: dict[str, Any]) -> list[str]:
 
 def render_skill(plan: SkillPlan, output: Path) -> Path:
     """Render a reviewable AI coding agent skill pack directory from a SkillPlan."""
-    output_root = output.expanduser().resolve()
+    output_root = _skill_root(output.expanduser().resolve(), plan, "repo-map")
     output_root.mkdir(parents=True, exist_ok=True)
     (output_root / "scripts").mkdir(exist_ok=True)
     (output_root / "references").mkdir(exist_ok=True)
@@ -684,7 +703,7 @@ def render_callable_skills(plan: CallableSkillPlan, output: Path) -> list[Path]:
         context["language"] = plan.language
         context["yaml_quote"] = _yaml_double_quoted
 
-        skill_root = output_root / slug
+        skill_root = _skill_root(output_root, plan, "callable-capability", slug)
         (skill_root / "scripts").mkdir(parents=True, exist_ok=True)
         (skill_root / "tools").mkdir(parents=True, exist_ok=True)
         (skill_root / "references").mkdir(parents=True, exist_ok=True)
@@ -738,6 +757,26 @@ def _bundle_context(plan: CallableBundlePlan) -> dict[str, Any]:
     }
 
 
+def _render_interface_files(
+    env: Environment, skill_root: Path, interfaces: list[dict[str, Any]]
+) -> None:
+    """Refresh generated tool/caller pairs without removing the entire directory."""
+    generated: set[Path] = set()
+    for interface in interfaces:
+        for relative_path, template_name in (
+            (f"tools/{interface['module']}.tool.yaml", "callable/tools/tool.yaml.j2"),
+            (f"scripts/call_{interface['module']}.py", "callable/scripts/call.py.j2"),
+        ):
+            rendered = env.get_template(template_name).render(**interface)
+            destination = skill_root / relative_path
+            destination.write_text(_strip_machine_paths(rendered), encoding="utf-8")
+            generated.add(destination)
+    for pattern in ("tools/*.tool.yaml", "scripts/call_*.py"):
+        for path in skill_root.glob(pattern):
+            if path.is_file() and path not in generated:
+                path.unlink()
+
+
 def render_callable_bundle(plan: CallableBundlePlan, output: Path) -> Path:
     """Render one goal-oriented callable-bundle skill containing multiple tools."""
     output_root = output.expanduser().resolve()
@@ -745,7 +784,7 @@ def render_callable_bundle(plan: CallableBundlePlan, output: Path) -> Path:
 
     env = _template_env()
     context = _bundle_context(plan)
-    skill_root = _fresh_skill_root(output_root, context["bundle_slug"])
+    skill_root = _skill_root(output_root, plan, "callable-bundle", context["bundle_slug"])
     (skill_root / "scripts").mkdir(parents=True, exist_ok=True)
     (skill_root / "tools").mkdir(parents=True, exist_ok=True)
     (skill_root / "references").mkdir(parents=True, exist_ok=True)
@@ -761,16 +800,7 @@ def render_callable_bundle(plan: CallableBundlePlan, output: Path) -> Path:
         rendered = _strip_machine_paths(rendered)
         (skill_root / relative_path).write_text(rendered, encoding="utf-8")
 
-    for interface in context["interfaces"]:
-        outputs = {
-            f"tools/{interface['module']}.tool.yaml": "callable/tools/tool.yaml.j2",
-            f"scripts/call_{interface['module']}.py": "callable/scripts/call.py.j2",
-        }
-        for relative_path, template_name in outputs.items():
-            rendered = env.get_template(template_name).render(**interface)
-            rendered = _strip_machine_paths(rendered)
-            (skill_root / relative_path).write_text(rendered, encoding="utf-8")
-
+    _render_interface_files(env, skill_root, context["interfaces"])
     return skill_root
 
 
@@ -825,7 +855,7 @@ def render_callable_composite(plan: CallableCompositePlan, output: Path) -> Path
 
     env = _template_env()
     context = _composite_context(plan)
-    skill_root = _fresh_skill_root(output_root, context["composite_slug"])
+    skill_root = _skill_root(output_root, plan, "callable-composite", context["composite_slug"])
     (skill_root / "scripts").mkdir(parents=True, exist_ok=True)
     (skill_root / "tools").mkdir(parents=True, exist_ok=True)
     (skill_root / "references").mkdir(parents=True, exist_ok=True)
@@ -842,16 +872,7 @@ def render_callable_composite(plan: CallableCompositePlan, output: Path) -> Path
         rendered = _strip_machine_paths(rendered)
         (skill_root / relative_path).write_text(rendered, encoding="utf-8")
 
-    for step in context["steps"]:
-        outputs = {
-            f"tools/{step['module']}.tool.yaml": "callable/tools/tool.yaml.j2",
-            f"scripts/call_{step['module']}.py": "callable/scripts/call.py.j2",
-        }
-        for relative_path, template_name in outputs.items():
-            rendered = env.get_template(template_name).render(**step)
-            rendered = _strip_machine_paths(rendered)
-            (skill_root / relative_path).write_text(rendered, encoding="utf-8")
-
+    _render_interface_files(env, skill_root, context["steps"])
     return skill_root
 
 
@@ -956,7 +977,7 @@ def render_task_workflow(plan: TaskWorkflowPlan, output: Path) -> Path:
 
     env = _template_env()
     context = _task_workflow_context(plan)
-    skill_root = output_root / context["bundle_slug"]
+    skill_root = _skill_root(output_root, plan, "task-workflow", context["bundle_slug"])
     for sub in ("scripts", "tools", "references", "workflows"):
         (skill_root / sub).mkdir(parents=True, exist_ok=True)
 

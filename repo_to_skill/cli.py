@@ -107,8 +107,8 @@ def _print_validation(report: SkillValidationReport) -> None:
         console.print(f"- {finding}")
 
 
-def _install_and_report(skill_root: Path) -> None:
-    for destination in install_skill(skill_root):
+def _install_and_report(skill_root: Path, target: Path, analysis: Path) -> None:
+    for destination in install_skill(skill_root, protected_roots=(target, analysis)):
         console.print(f"Installed skill: {destination}", soft_wrap=True)
 
 
@@ -122,7 +122,7 @@ def _generate_skill(
     console.print(f"Generated skill: {skill_root}", soft_wrap=True)
     _print_validation(report)
     if install and report.status == "PASS":
-        _install_and_report(skill_root)
+        _install_and_report(skill_root, target_root, plan.analysis_root)
     return report
 
 
@@ -142,7 +142,7 @@ def _generate_callable_skills(
         if report.status != "PASS":
             all_pass = False
         elif install:
-            _install_and_report(pack)
+            _install_and_report(pack, target_root, plan.analysis_root)
     return all_pass
 
 
@@ -166,7 +166,7 @@ def _generate_callable_bundle(
 ) -> bool:
     target_root, output_root = resolve_target_and_output(target, output)
     base = plan_callable_skills(target_root, analysis, language=language)
-    if not base.interfaces:
+    if not base.interfaces and selected_slugs is None and selection_json is None:
         console.print(_no_interface_guidance(base.profile.get("languages") or []))
         return True
     plan = plan_callable_bundle(
@@ -183,7 +183,7 @@ def _generate_callable_bundle(
     console.print(f"Generated callable bundle: {bundle}", soft_wrap=True)
     _print_validation(report)
     if install and report.status == "PASS":
-        _install_and_report(bundle)
+        _install_and_report(bundle, target_root, plan.analysis_root)
     return report.status == "PASS"
 
 
@@ -201,7 +201,7 @@ def _generate_callable_composite(
 ) -> bool:
     target_root, output_root = resolve_target_and_output(target, output)
     base = plan_callable_skills(target_root, analysis, language=language)
-    if not base.interfaces:
+    if not base.interfaces and selected_slugs is None and selection_json is None:
         console.print(_no_interface_guidance(base.profile.get("languages") or []))
         return True
     plan = plan_callable_composite(
@@ -218,7 +218,7 @@ def _generate_callable_composite(
     console.print(f"Generated callable composite: {composite}", soft_wrap=True)
     _print_validation(report)
     if install and report.status == "PASS":
-        _install_and_report(composite)
+        _install_and_report(composite, target_root, plan.analysis_root)
     return report.status == "PASS"
 
 
@@ -257,7 +257,7 @@ def _generate_task_workflow(
     console.print(f"Generated task-workflow skill: {skill}", soft_wrap=True)
     _print_validation(report)
     if install and report.status == "PASS":
-        _install_and_report(skill)
+        _install_and_report(skill, target_root, plan.analysis_root)
     return report.status == "PASS"
 
 
@@ -373,7 +373,7 @@ def generate(
             )
         else:
             all_pass = _generate_skill(target, analysis, output, install=install, language=language).status == "PASS"
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         console.print(str(exc))
         raise typer.Exit(code=1) from exc
     if not all_pass:

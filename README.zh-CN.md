@@ -133,7 +133,7 @@ repo-to-skill 本身可以作为编程代理里的 skill-builder 使用：
      --selection-json ./.runs/selection.json
    ```
 
-CLI 会继续校验每个 slug。如果 agent 提供的 slug 不存在于 `callable_capabilities.json`，生成会失败，而不是凭空编造工具。
+使用 `--selection-json` 或 `--selected-slugs` 时，至少提供一个 slug。CLI 会对照 `callable_capabilities.json` 逐个校验。选型为空或包含未知 slug 时，生成会失败，不会退回自动选型。
 
 ## 命令
 
@@ -147,6 +147,8 @@ CLI 会继续校验每个 slug。如果 agent 提供的 slug 不存在于 `calla
 ## 安全模型
 
 repo-to-skill 不修改目标仓库。建议把 analysis 和 skill 输出目录放在目标仓库外部，避免生成产物被误当成源码变更。
+
+每个 skill 请使用独立目录。非空的 skill 目录只有在包含 repo-to-skill 之前生成的同类型产物时才能复用。`--install` 会替换安装位置下的同名 skill。
 
 只读仓库地图 helper 不使用网络。Callable bundle helper 可以调用真实 HTTP 系统，但必须显式配置 endpoint 并传入 `--execute`。它们不安装依赖、不执行 shell 命令，也不写目标仓库。
 
