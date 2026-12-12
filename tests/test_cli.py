@@ -1,3 +1,5 @@
+import json
+
 from typer.testing import CliRunner
 
 import repo_to_skill.cli as cli_module
@@ -85,6 +87,41 @@ def test_analyze_rejects_output_equal_to_target_repo(tmp_path) -> None:
 
     assert result.exit_code != 0
     assert "output must be outside target repository" in result.stdout
+
+
+def test_analyze_uses_detected_handlers_as_evidence_without_project_metadata(tmp_path) -> None:
+    repo = tmp_path / "service"
+    repo.mkdir()
+    (repo / "main.py").write_text(
+        'from fastapi import FastAPI\napp = FastAPI()\n'
+        '@app.get("/status")\ndef status():\n    return "ok"\n'
+        '@app.get("/version")\ndef version():\n    return "1"\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "run"
+
+    result = runner.invoke(app, ["analyze", str(repo), "--output", str(output)])
+
+    assert result.exit_code == 0, result.stdout
+    evidence = json.loads((output / "capability_evidence.json").read_text(encoding="utf-8"))
+    interfaces = json.loads((output / "callable_capabilities.json").read_text(encoding="utf-8"))
+    assert len(interfaces["interfaces"]) == 2
+    assert [item["name"] for item in evidence["evidence"]] == ["http_interfaces"]
+    assert evidence["evidence"][0]["sources"] == ["main.py"]
+
+
+def test_analyze_does_not_claim_interfaces_for_imports_alone(tmp_path) -> None:
+    repo = tmp_path / "service"
+    repo.mkdir()
+    (repo / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n", encoding="utf-8")
+    output = tmp_path / "run"
+
+    result = runner.invoke(app, ["analyze", str(repo), "--output", str(output)])
+
+    assert result.exit_code == 1
+    evidence = json.loads((output / "capability_evidence.json").read_text(encoding="utf-8"))
+    assert evidence["evidence"] == []
+    assert "verification_report.json" in result.stdout
 
 
 def test_analyze_rejects_output_inside_target_repo(tmp_path) -> None:

@@ -71,9 +71,13 @@ repo-to-skill 桥接的就是这一段。它把源码仓库当作事实来源（
 | `request_model` / `response_model` | 2.0 | 类型名。 |
 | `response_fields` | 2.0 | 与请求同含义，但对意图的预测力略低。 |
 | `framework` / `stack` | 1.0 | 弱信号——主要用于 tie-breaking。 |
-| `side_effects` | 0.5 | 近乎零权重——为了完整性保留。 |
+| `field_types` / `side_effects` | 0.5 | 仅作为辅助信息。 |
 
-IDF 在检测出的接口目录里算，所以出现在很多接口里的 token（例如 `get`、`list`）被打折，而罕见业务词（例如 `overtime`、`leave_balance`）主导排序。Top-N 接口（`callable-bundle` 默认 `--max-interfaces 12`，`callable-composite` 默认 5）成为确定性 fallback 选型。
+**先判断能否入选，再取前 N 个。** 业务词必须命中 slug、处理符号、路由、业务方法、响应模型或响应字段名。`calculate` 等通用动作、请求入参和技术元数据可以影响排序，但即使同时命中也不足以入选。IDF 在整个接口目录中计算，分数只表示相对排名，不是概率。
+
+可以单独搜索“员工”。如果输入“员工工资”，即使省略“查询”，也不能仅凭“员工”选中接口。需要多个操作时请分别点明，例如 `employee entry and job transfer`（员工入职和岗位调动）。
+
+本地词表支持部分中文和复合词。例如 `工作量`、`workload` 和 `WorkLoad` 表示同一概念；接口或结果名称中同时出现 `work` 和 `hours` 也能提供依据，单有 `work` 则不够。可在 `references/capability-selection.md` 或 `references/composition.md` 中核对命中词。
 
 ### Agent override
 

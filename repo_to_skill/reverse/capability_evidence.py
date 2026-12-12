@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
-from repo_to_skill.models import CapabilityEvidence, Claim, Evidence, ProjectProfile, ScanResult
+from repo_to_skill.models import (
+    CallableInterface,
+    CapabilityEvidence,
+    Claim,
+    Evidence,
+    ProjectProfile,
+    ScanResult,
+)
 
 _SOURCE_LIMIT = 8
 _ARCHITECTURE_MODULE_SIGNALS = {
@@ -31,8 +39,21 @@ def _matching_sources(paths: list[str], suffixes: set[str] | None = None, prefix
     return values[:_SOURCE_LIMIT]
 
 
-def build_capability_evidence(profile: ProjectProfile, scan: ScanResult) -> CapabilityEvidence:
+def build_capability_evidence(
+    profile: ProjectProfile, scan: ScanResult, *, interfaces: Sequence[CallableInterface] = ()
+) -> CapabilityEvidence:
     evidence: list[Evidence] = []
+
+    if interfaces:
+        evidence.append(
+            Evidence(
+                name="http_interfaces",
+                kind="interface",
+                summary="Static analysis detected HTTP request handlers in the source code.",
+                sources=sorted({item.handler_path for item in interfaces})[:_SOURCE_LIMIT],
+                confidence=max(item.confidence for item in interfaces),
+            )
+        )
 
     if profile.entrypoints:
         evidence.append(

@@ -160,6 +160,125 @@ def test_select_callable_interfaces_supports_chinese_business_need() -> None:
     assert any("matched" in reason for reason in selection.items[0].reasons)
 
 
+@pytest.mark.parametrize(
+    "need",
+    [
+        "calculate employee pension",
+        "query employee",
+        "calculate",
+        "api controller request response",
+        "spring java unknown",
+        "string",
+        "discount code",
+    ],
+)
+def test_supporting_matches_do_not_establish_intent(need: str) -> None:
+    interface = _interface(
+        "calculate-invoice",
+        route="/api/invoice/calculate",
+        handler="InvoiceController.calculate",
+        request_fields=["employeeInfo", "discountCode"],
+        response_fields=["total"],
+    )
+
+    selection = select_callable_interfaces([interface], need)
+
+    assert not selection.items
+    assert [item.interface for item in selection.weak_candidates] == [interface]
+    assert selection.weak_candidates[0].reasons
+
+
+@pytest.mark.parametrize(
+    "need",
+    ["Calculate employee salary", "查询员工工资", "Look up employee salary", "员工工资", "employee salary"],
+)
+def test_real_business_match_beats_repeated_weak_hits_before_limit(need: str) -> None:
+    weak = _interface(
+        "employee-calculate",
+        route="/api/employee/calculate",
+        handler="EmployeeController.calculate",
+        request_fields=["employeeId", "salaryBand"],
+    )
+    strong = _interface("payroll", route="/payroll", handler="Payroll.run", business="Pay.salary")
+
+    selection = select_callable_interfaces([weak, strong], need, max_interfaces=1)
+
+    assert [item.interface for item in selection.items] == [strong]
+    assert "business_method matched: salary" in selection.items[0].reasons
+    assert [item.interface for item in selection.weak_candidates] == [weak]
+
+
+@pytest.mark.parametrize("need", ["员工薪资", "employee salary", "user quota"])
+def test_short_specific_need_does_not_select_a_generic_profile(need: str) -> None:
+    profiles = _interface(
+        "employee-profiles", route="/user/profiles", handler="EmployeeController.listProfiles"
+    )
+
+    selection = select_callable_interfaces([profiles], need)
+
+    assert not selection.items
+    assert [item.interface for item in selection.weak_candidates] == [profiles]
+
+
+def test_response_names_are_evidence_but_request_fields_are_not() -> None:
+    request = _interface(
+        "upload", route="/upload", handler="Files.upload", request_fields=["quota"]
+    )
+    response = _interface("usage", route="/usage", handler="Stats.read", response_fields=["quota"])
+
+    selection = select_callable_interfaces([request, response], "get quota")
+
+    assert [item.interface for item in selection.items] == [response]
+    assert "response_fields matched: quota" in selection.items[0].reasons
+    assert [item.interface for item in selection.weak_candidates] == [request]
+
+
+def test_generic_hits_cannot_outweigh_a_direct_business_name() -> None:
+    direct = _interface("quota", route="/quota", handler="Limits.read")
+    indirect = _interface(
+        "calculate-usage",
+        route="/usage/calculate",
+        handler="Usage.calculate",
+        request_fields=["employeeId", "quotaId"],
+        response_fields=["quota"],
+    )
+
+    selection = select_callable_interfaces([indirect, direct], "Calculate employee quota")
+
+    assert [item.interface for item in selection.items] == [direct, indirect]
+    assert selection.items[0].score > selection.items[1].score
+
+
+@pytest.mark.parametrize("need", ["计算工作量", "Calculate workload", "workload"])
+def test_workload_does_not_match_either_half_of_a_compound_alone(need: str) -> None:
+    interfaces = [
+        _interface("load-profile", route="/profiles/load", handler="Profile.load"),
+        _interface("work-orders", route="/work/orders", handler="WorkOrders.load"),
+        _interface("work-load", route="/work-load", handler="Team.workLoad"),
+    ]
+
+    selection = select_callable_interfaces(interfaces, need)
+
+    assert [item.interface["slug"] for item in selection.items] == ["work-load"]
+
+
+@pytest.mark.parametrize(
+    "need", ["Load employee benefits", "Calculate rent per day", "查询调休天数"]
+)
+def test_actions_and_shared_units_do_not_replace_a_missing_business_term(need: str) -> None:
+    interface = _interface(
+        "load-schedule",
+        route="/schedule/load",
+        handler="Schedule.load",
+        response_fields=["days", "day"],
+    )
+
+    selection = select_callable_interfaces([interface], need)
+
+    assert not selection.items
+    assert selection.weak_candidates
+
+
 def test_select_callable_interfaces_requires_need_without_agent_slugs() -> None:
     with pytest.raises(ValueError, match="need must be provided"):
         select_callable_interfaces(

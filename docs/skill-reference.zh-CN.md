@@ -188,13 +188,13 @@ HTTP 接口的一个入参或出参字段。
 
 TF-IDF 风格的打分器对每个检测出的接口针对目标文本打分：
 
-1. 把目标切成 token（字母数字 token，去停用词）。
-2. 对每个接口，把每个元数据字段（`slug`、`handler_symbol`、`route`、`business_method`、`request_fields`、`request_model`、`response_fields`、`response_model`、`framework`、`stack`、`side_effects`）切成 token。
+1. 对目标分词，去掉停用词，展开已知中文别名。
+2. 分别对接口标识、请求和响应名称、字段类型及技术元数据分词。
 3. 在整个接口目录上算 IDF，这样罕见业务词就压过常见 token。
-4. 对每个字段，对每个命中的目标 token 求 `(1 + TF) * IDF` 之和，再乘以字段权重（见 [工作原理](how-it-works.zh-CN.md#确定性打分器)）。
-5. 取 Top-N（bundle 默认 12，composite 默认 5）。
+4. 每个命中词按 `(1 + TF) * IDF` 乘以[字段权重](how-it-works.zh-CN.md#确定性打分器)。直接命中的业务词全额计分，辅助命中总分 `s` 折算为 `s / (1 + s)`，避免重复命中主导排名。
+5. 最多选取 `--max-interfaces` 个有业务依据的接口，不用弱匹配凑数。组合模式至少需要两个符合条件的接口。
 
-选型会记录 `selection_source: deterministic`，每个 item 带 `score` 和 `reasons`（命中的字段和 token）。
+选型记录 `selection_source: deterministic` 及每个接口的 `score` 和 `reasons`。`Intent match: WEAK` 只列出待核对的候选；`NONE` 表示没有命中任何词。请查看 `callable_capabilities.json`，用处理符号、路由或结果名称中的业务词重试，或在核对后明确指定 slug。包校验不验证需求是否满足。
 
 ## Orchestrator 与 composition
 

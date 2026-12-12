@@ -92,6 +92,8 @@ repo-to-skill generate ./my-legacy-system \
 
 加上 `--install`，通过校验的 bundle 会被拷贝进 `~/.claude/skills/` 和 `~/.agents/skills/`，编程代理可以立刻识别使用。不加 `--install` 则只在 `--output` 下生成可审阅的 skill 包。
 
+**分开看选型和校验。** `Intent match` 展示匹配依据，`Validation: PASS` 只说明包结构和安全检查通过，不保证满足需求。在 `callable-multistack` 中，`计算员工工作量`、`计算工作量` 和 `Calculate workload` 都能匹配；`查询员工工资`、`Calculate employee salary` 只命中入参或通用动作。出现 `WEAK`（弱匹配）或 `NONE`（无匹配）时不会生成或安装。请在 `callable_capabilities.json` 中核对候选，细化 `--need`（组合模式用 `--goal`），或确认后用 `--selected-slugs` 指定接口。
+
 或生成只读仓库地图 skill：
 
 ```bash

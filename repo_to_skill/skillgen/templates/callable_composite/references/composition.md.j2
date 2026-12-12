@@ -7,6 +7,8 @@
 
 选择来源：`{{ selection_source }}`
 
+包结构和安全校验不验证意图。请逐步核对选型依据和实际接口行为。
+
 ## 为什么这很重要
 
 `repo-to-skill` 是基于静态接口元数据渲染出本 orchestrator 的。它**没有**追踪源码中的数据流。每一步响应字段与下一步请求字段之间的映射作为 TODO 留给生成阶段的 agent 解决。
@@ -25,6 +27,8 @@
 
 {% for step in steps %}
 ### step_{{ step.order }} —— `{{ step.slug }}`
+
+选型依据：{{ step.selection_reasons | join("；") }}
 
 请求字段（本步的输入）：
 
@@ -68,6 +72,9 @@ fixed order to answer the following goal:
 
 Selection source: `{{ selection_source }}`
 
+Package validation checks structure and safety, not intent. Review each step's
+selection evidence against the API's actual behavior.
+
 ## Why this matters
 
 `repo-to-skill` rendered this orchestrator from static interface metadata. It
@@ -91,6 +98,8 @@ into step N's request, then edit `orchestrator.py` and replace the
 
 {% for step in steps %}
 ### step_{{ step.order }} — `{{ step.slug }}`
+
+Selection evidence: {{ step.selection_reasons | join("; ") }}
 
 Request fields (input to this step):
 

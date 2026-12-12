@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -11,6 +12,7 @@ class CallableSelectionItem:
     interface: dict[str, Any]
     score: float
     reasons: list[str] = field(default_factory=list)
+    intent_terms: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -18,10 +20,16 @@ class CallableBundleSelection:
     need_summary: str
     selection_source: str
     items: list[CallableSelectionItem]
+    weak_candidates: list[CallableSelectionItem] = field(default_factory=list)
 
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 _CJK_QUERY_ALIASES = {
+    "工作量": ("workload",),
+    "计算": ("calculate", "compute"),
+    "查询": ("query", "lookup"),
+    "工资": ("salary", "wage"),
+    "薪资": ("salary", "wage"),
     "加班": ("work", "workload", "overtime"),
     "时长": ("time", "length", "hour", "hours"),
     "工时": ("work", "time", "hour", "hours"),
@@ -31,6 +39,22 @@ _CJK_QUERY_ALIASES = {
     "员工": ("employee", "staff", "person"),
     "人员": ("employee", "staff", "person"),
 }
+_CONCEPT_VARIANTS = {
+    "workload": (("work", "hours"), ("work", "hour")),
+}
+_ACTIONS = set(
+    "add calculate call check compute count create delete edit execute fetch find get list load "
+    "look lookup patch post process put query read remove retrieve run save search select set "
+    "show update up view".split()
+)
+_GENERIC_TERMS = set(
+    "api ashx controller data dto endpoint handler http id info main model name request "
+    "response result service type unknown".split()
+)
+_SUBJECTS = {"employee", "employees", "person", "staff", "user", "users"}
+_QUALIFIERS = {"date", "day", "days", "hour", "hours", "time", "work"}
+_IDENTITY_FIELDS = ("slug", "handler_symbol", "route", "business_method")
+_INTENT_FIELDS = (*_IDENTITY_FIELDS, "response_model", "response_fields")
 _STOPWORDS = {
     "a",
     "an",
@@ -58,6 +82,7 @@ _FIELD_WEIGHTS = {
     "response_model": 2.0,
     "request_fields": 2.5,
     "response_fields": 2.0,
+    "field_types": 0.5,
     "framework": 1.0,
     "stack": 1.0,
     "side_effects": 0.5,
@@ -71,11 +96,8 @@ def _split_identifier(value: str) -> str:
 
 
 def _tokens(value: str) -> list[str]:
-    return [
-        token.lower()
-        for token in _TOKEN_RE.findall(_split_identifier(value))
-        if token.lower() not in _STOPWORDS
-    ]
+    normalized = re.sub(r"\bwork\s+load\b", "workload", _split_identifier(value).lower())
+    return [token for token in _TOKEN_RE.findall(normalized) if token not in _STOPWORDS]
 
 
 def _query_tokens(value: str) -> list[str]:
@@ -100,18 +122,20 @@ def _field_tokens(interface: dict[str, Any]) -> dict[str, list[str]]:
         "stack": _tokens(str(interface.get("stack") or "")),
         "side_effects": _tokens(str(interface.get("side_effects") or "")),
     }
-    fields["request_fields"] = _contract_field_tokens(request)
-    fields["response_fields"] = _contract_field_tokens(response)
+    fields["request_fields"] = _contract_field_tokens(request, "name")
+    fields["response_fields"] = _contract_field_tokens(response, "name")
+    fields["field_types"] = _contract_field_tokens(request, "type") + _contract_field_tokens(
+        response, "type"
+    )
     return fields
 
 
-def _contract_field_tokens(contract: dict[str, Any]) -> list[str]:
+def _contract_field_tokens(contract: dict[str, Any], key: str) -> list[str]:
     tokens: list[str] = []
     for item in contract.get("fields") or []:
         if not isinstance(item, dict):
             continue
-        tokens.extend(_tokens(str(item.get("name") or "")))
-        tokens.extend(_tokens(str(item.get("type") or "")))
+        tokens.extend(_tokens(str(item.get(key) or "")))
     return tokens
 
 
@@ -143,29 +167,78 @@ def _idf(field_tokens: list[dict[str, list[str]]]) -> dict[str, float]:
     }
 
 
+def _business_terms(query_tokens: list[str]) -> list[str]:
+    """Keep a subject searchable on its own, not as evidence for a more specific need."""
+    terms = [
+        token
+        for token in query_tokens
+        if token not in _ACTIONS
+        and token not in _GENERIC_TERMS
+        and not re.fullmatch(r"v?\d+", token)
+    ]
+    if set(terms) - _SUBJECTS - _QUALIFIERS:
+        terms = [term for term in terms if term not in _QUALIFIERS]
+    if set(terms) - _SUBJECTS:
+        return [term for term in terms if term not in _SUBJECTS]
+    return terms
+
+
+def _intent_matches(
+    fields: dict[str, list[str]], business_terms: list[str]
+) -> tuple[list[str], list[str]]:
+    """Require evidence in the operation or its named result, never just its inputs."""
+    identity = {token for name in _IDENTITY_FIELDS for token in fields[name]}
+    results = set(fields["response_model"] + fields["response_fields"]) - _SUBJECTS
+    available = (identity | results).difference(fields["framework"], fields["stack"])
+    matched: list[str] = []
+    expanded: list[str] = []
+    for term in business_terms:
+        if term in available:
+            matched.append(term)
+            continue
+        for variant in _CONCEPT_VARIANTS.get(term, ()):
+            if all(part in available for part in variant):
+                matched.append(term)
+                expanded.extend(variant)
+                break
+    return matched, expanded
+
+
 def _score_interface(
     interface: dict[str, Any],
     fields: dict[str, list[str]],
     query_tokens: list[str],
+    business_terms: list[str],
     idf: dict[str, float],
 ) -> CallableSelectionItem:
-    score = 0.0
+    """Bound all supporting hits together to less than one point of the ranking score."""
+    direct = 0.0
+    supporting = 0.0
     reasons: list[str] = []
+    intent_terms, expanded = _intent_matches(fields, business_terms)
+    if expanded:
+        query_tokens = _dedupe(query_tokens + expanded)
     for field_name, values in fields.items():
         if not values:
             continue
-        value_counts = {token: values.count(token) for token in set(values)}
+        value_counts = Counter(values)
         matches = [token for token in query_tokens if token in value_counts]
         if not matches:
             continue
-        field_score = 0.0
         for token in matches:
             term_frequency = value_counts[token] / len(values)
-            field_score += (1.0 + term_frequency) * idf.get(token, 1.0)
-        weighted = field_score * _FIELD_WEIGHTS[field_name]
-        score += weighted
-        reasons.append(f"{field_name} matched: {', '.join(_dedupe(matches))}")
-    return CallableSelectionItem(interface=interface, score=round(score, 6), reasons=reasons)
+            weight = (1.0 + term_frequency) * idf[token] * _FIELD_WEIGHTS[field_name]
+            if field_name in _INTENT_FIELDS and token in intent_terms:
+                direct += weight
+            else:
+                supporting += weight
+        reasons.append(f"{field_name} matched: {', '.join(matches)}")
+    score = direct + supporting / (1.0 + supporting)
+    if intent_terms:
+        reasons.insert(0, f"intent: {', '.join(intent_terms)}")
+    return CallableSelectionItem(
+        interface=interface, score=round(score, 6), reasons=reasons, intent_terms=intent_terms
+    )
 
 
 def select_callable_interfaces(
@@ -209,12 +282,13 @@ def select_callable_interfaces(
 
     query_tokens = _dedupe(_query_tokens(need_summary))
     if not query_tokens:
-        raise ValueError("need must include searchable words")
+        return CallableBundleSelection(need_summary, selection_source, [])
 
+    business_terms = _business_terms(query_tokens)
     fields_by_interface = [_field_tokens(interface) for interface in interfaces]
     idf = _idf(fields_by_interface)
     scored = [
-        _score_interface(interface, fields, query_tokens, idf)
+        _score_interface(interface, fields, query_tokens, business_terms, idf)
         for interface, fields in zip(interfaces, fields_by_interface, strict=True)
     ]
     ranked = [item for item in scored if item.score > 0]
@@ -227,5 +301,6 @@ def select_callable_interfaces(
     return CallableBundleSelection(
         need_summary=need_summary,
         selection_source=selection_source,
-        items=ranked[:max_interfaces],
+        items=[item for item in ranked if item.intent_terms][:max_interfaces],
+        weak_candidates=[item for item in ranked if not item.intent_terms][:max_interfaces],
     )

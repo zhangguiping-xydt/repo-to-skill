@@ -17,7 +17,7 @@
 
 ## 如何审阅本选择
 
-这些接口都不是虚构的。每一个都来自 `callable_capabilities.json`，该文件由仓库的静态分析生成。如果 agent 提供了显式 slug 列表，repo-to-skill 会在渲染本 bundle 之前核对每个 slug 是否存在。
+`intent` 标出自动选型采用的业务词；分数仅用于排序。显式指定 slug 时，只核对它是否存在于 `callable_capabilities.json`。包结构和安全校验不验证意图，请对照 `capability-source.md` 核实接口能否完成目标。
 {%- else -%}
 # Capability selection
 
@@ -37,8 +37,8 @@ Selection source: `{{ selection_source }}`
 
 ## How to review this selection
 
-The selected interfaces are not invented. Each one comes from
-`callable_capabilities.json`, which is generated from static analysis of the
-repository. If an agent supplied explicit slugs, repo-to-skill verified that each
-slug exists before rendering this bundle.
+`intent` identifies business terms used for automatic selection. Scores are for
+ranking only. Explicit slugs are checked for existence in `callable_capabilities.json`.
+Package validation checks structure and safety, not intent. Review `capability-source.md`
+to confirm that the interfaces meet the goal.
 {%- endif -%}

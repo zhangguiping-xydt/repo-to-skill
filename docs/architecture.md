@@ -17,13 +17,18 @@ The artifact chain is explicit and reviewable:
 
 - `scan.json`
 - `profile.json`
+- `callable_capabilities.json`
 - `capability_evidence.json`
 - `capability_graph.json`
 - `skill_spec.yaml`
 - `verification_report.json`
 - `confidence-report.md`
 
-The design intentionally uses capability evidence, capability graph, skill spec, and verification report as durable checkpoints between stages.
+`analyze`, `compose`, and `eval` use the same analysis pipeline. Detected HTTP handlers
+contribute an `http_interfaces` entry to `capability_evidence.json`, even in a single-file
+service with no package metadata. The entry lists up to eight source paths; the full
+interface inventory stays in `callable_capabilities.json`. Importing a framework alone
+does not count as a handler. If static verification fails, check `verification_report.json`.
 
 ## Storage model
 

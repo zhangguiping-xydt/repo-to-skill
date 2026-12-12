@@ -188,13 +188,13 @@ The generating agent provides explicit slugs. The tool validates each slug exist
 
 A TF-IDF-style scorer ranks every detected interface against the goal text:
 
-1. Tokenize the goal (alphanumeric tokens, stopwords removed).
-2. For each interface, tokenize each metadata field (`slug`, `handler_symbol`, `route`, `business_method`, `request_fields`, `request_model`, `response_fields`, `response_model`, `framework`, `stack`, `side_effects`).
+1. Tokenize the goal, remove stopwords and expand known Chinese aliases.
+2. Tokenize each interface's identifiers, request and response names, field types and technical metadata separately.
 3. Compute IDF across the entire interface catalog so rare business terms dominate over common tokens.
-4. For each field, sum `(1 + TF) * IDF` for every goal token that matches, then multiply by the field weight (see [How it works](how-it-works.md#deterministic-scorer)).
-5. Take the top-N (default 12 for bundle, 5 for composite).
+4. Weight each match by `(1 + TF) * IDF` and its [field weight](how-it-works.md#deterministic-scorer). Add direct business matches in full. Supporting hits with total weight `s` contribute `s / (1 + s)` so repetitions cannot dominate.
+5. Take up to `--max-interfaces` with business evidence. Never pad a selection with weak candidates. A composite needs at least two eligible interfaces.
 
-The selection is logged with `selection_source: deterministic` and each item carries `score` and `reasons` (the matched fields and tokens).
+The selection records `selection_source: deterministic` and each item's `score` and `reasons`. `Intent match: WEAK` lists candidates for review only; `NONE` means no token matched. Check `callable_capabilities.json` and retry with a business term from a handler, route or result, or explicitly select reviewed slugs. Package validation does not check intent.
 
 ## Orchestrator and composition
 

@@ -71,9 +71,13 @@ The scorer is a TF-IDF-style ranker implemented in `repo_to_skill/skillgen/calla
 | `request_model` / `response_model` | 2.0 | Type names. |
 | `response_fields` | 2.0 | Same as request but slightly less predictive of intent. |
 | `framework` / `stack` | 1.0 | Weak signal — mostly tie-breaking. |
-| `side_effects` | 0.5 | Near-zero weight — included for completeness. |
+| `field_types` / `side_effects` | 0.5 | Supporting metadata only. |
 
-IDF is computed across the detected interface catalog, so a token that appears in many interfaces (e.g., `get`, `list`) is discounted, while a rare business term (e.g., `overtime`, `leave_balance`) dominates the ranking. The top-N interfaces (default `--max-interfaces 12` for `callable-bundle`, 5 for `callable-composite`) become the deterministic fallback selection.
+**Eligibility comes before the top-N limit.** A business term must match the slug, handler, route, business method, response model or a response field name. Generic actions such as `calculate`, request inputs and technical metadata can affect rank but cannot qualify an interface on their own, even together. IDF is computed across the catalog; scores are relative, not probabilities.
+
+You can search for `employee` alone. For a more specific goal such as `employee salary`, matching only `employee` is insufficient, even without an action verb. Name both operations if you need both, for example `employee entry and job transfer`.
+
+The local vocabulary recognizes some Chinese terms and compound names. For example, `工作量`, `workload` and `WorkLoad` refer to the same concept. `work` with `hours` in operation/result names also provides evidence; `work` alone does not establish `workload`. Review the matched terms in `references/capability-selection.md` or `references/composition.md`.
 
 ### Agent override
 

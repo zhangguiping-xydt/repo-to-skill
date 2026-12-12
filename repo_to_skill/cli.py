@@ -9,15 +9,9 @@ from rich.console import Console
 from rich.table import Table
 
 from repo_to_skill import __version__
+from repo_to_skill.analysis import run_analysis
 from repo_to_skill.evals.runner import run_eval
-from repo_to_skill.reverse.callable_capabilities import build_callable_capabilities
-from repo_to_skill.reverse.capability_evidence import build_capability_evidence
-from repo_to_skill.reverse.capability_graph import build_capability_graph
-from repo_to_skill.reverse.confidence_report import build_confidence_report
-from repo_to_skill.reverse.project_profile import build_project_profile
-from repo_to_skill.reverse.skill_spec import build_skill_spec
-from repo_to_skill.reverse.verification import verify_static_outputs
-from repo_to_skill.scanner.filesystem import scan_repository
+from repo_to_skill.skillgen.callable_selector import CallableBundleSelection
 from repo_to_skill.skillgen.installer import install_skill
 from repo_to_skill.skillgen.planner import (
     plan_callable_bundle,
@@ -36,7 +30,6 @@ from repo_to_skill.skillgen.validator import SkillValidationReport, validate_ski
 from repo_to_skill.skillgen.workflow_hints import load_workflow_hints
 from repo_to_skill.skillgen.workflow_planner import plan_task_workflow
 from repo_to_skill.workspace.paths import resolve_target_and_output
-from repo_to_skill.workspace.store import ArtifactStore
 
 app = typer.Typer(help="Local-first repository-to-skill tooling.")
 console = Console()
@@ -47,26 +40,13 @@ def cli() -> None:
     """Local-first repository-to-skill tooling."""
 
 
-def _run_analysis(target: Path, output: Path) -> tuple[Path, str]:
-    store = ArtifactStore(target, output)
-    scan = scan_repository(store.target_root)
-    profile = build_project_profile(scan, store.target_root)
-    evidence = build_capability_evidence(profile, scan)
-    graph = build_capability_graph(evidence)
-    spec = build_skill_spec(profile, graph)
-    verification = verify_static_outputs(evidence, graph, spec)
-    confidence_report = build_confidence_report(profile, evidence, verification)
-    callable_capabilities = build_callable_capabilities(scan, store.target_root)
-
-    store.write_json("scan.json", scan)
-    store.write_json("profile.json", profile)
-    store.write_json("capability_evidence.json", evidence)
-    store.write_json("capability_graph.json", graph)
-    store.write_yaml("skill_spec.yaml", spec)
-    store.write_json("verification_report.json", verification)
-    store.write_markdown("confidence-report.md", confidence_report)
-    store.write_json("callable_capabilities.json", callable_capabilities)
-    return store.output_root, verification.status
+def _analyze_or_exit(target: Path, output: Path) -> Path:
+    output_root, status = run_analysis(target, output)
+    if status != "PASS":
+        console.print(f"Analysis failed. See {output_root / 'verification_report.json'}", soft_wrap=True)
+        raise typer.Exit(code=1)
+    console.print(f"Analysis complete: {output_root}", soft_wrap=True)
+    return output_root
 
 
 SUPPORTED_CALLABLE_FRAMEWORKS = (
@@ -101,8 +81,16 @@ def _no_interface_guidance(languages: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _print_intent_match(selection: CallableBundleSelection) -> None:
+    terms = dict.fromkeys(term for item in selection.items for term in item.intent_terms)
+    if not terms:
+        console.print("Intent match: not evaluated (explicit slugs)")
+        return
+    console.print(f"Intent match: deterministic keyword evidence: {', '.join(terms)}")
+
+
 def _print_validation(report: SkillValidationReport) -> None:
-    console.print(f"Validation: {report.status}")
+    console.print(f"Validation: {report.status} (package structure and safety only, not intent)")
     for finding in report.findings:
         console.print(f"- {finding}")
 
@@ -181,6 +169,7 @@ def _generate_callable_bundle(
     bundle = render_callable_bundle(plan, output_root)
     report = validate_skill(bundle)
     console.print(f"Generated callable bundle: {bundle}", soft_wrap=True)
+    _print_intent_match(plan.selection)
     _print_validation(report)
     if install and report.status == "PASS":
         _install_and_report(bundle, target_root, plan.analysis_root)
@@ -216,6 +205,7 @@ def _generate_callable_composite(
     composite = render_callable_composite(plan, output_root)
     report = validate_skill(composite)
     console.print(f"Generated callable composite: {composite}", soft_wrap=True)
+    _print_intent_match(plan.selection)
     _print_validation(report)
     if install and report.status == "PASS":
         _install_and_report(composite, target_root, plan.analysis_root)
@@ -268,14 +258,10 @@ def analyze(
 ) -> None:
     """Analyze a local repository and write local-first skill artifacts."""
     try:
-        output_root, status = _run_analysis(target, output)
+        _analyze_or_exit(target, output)
     except ValueError as exc:
         console.print(str(exc))
         raise typer.Exit(code=1) from exc
-
-    console.print(f"Analysis complete: {output_root}")
-    if status != "PASS":
-        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -374,7 +360,7 @@ def generate(
         else:
             all_pass = _generate_skill(target, analysis, output, install=install, language=language).status == "PASS"
     except (ValueError, OSError) as exc:
-        console.print(str(exc))
+        console.print(str(exc), markup=False, soft_wrap=True)
         raise typer.Exit(code=1) from exc
     if not all_pass:
         raise typer.Exit(code=1)
@@ -404,10 +390,7 @@ def compose(
 ) -> None:
     """Run local analyze -> generate -> validate without runtime registration or network use."""
     try:
-        analysis_root, status = _run_analysis(target, workdir)
-        console.print(f"Analysis complete: {analysis_root}")
-        if status != "PASS":
-            raise typer.Exit(code=1)
+        analysis_root = _analyze_or_exit(target, workdir)
         report = _generate_skill(target, analysis_root, output, language=language)
     except ValueError as exc:
         console.print(str(exc))

@@ -239,6 +239,33 @@ def _load_selection_json(path: Path) -> dict[str, Any]:
     return data
 
 
+def _require_matches(selection: CallableBundleSelection, *, minimum: int, option: str) -> None:
+    if len(selection.items) >= minimum:
+        return
+    if selection.items:
+        lines = [
+            f"callable-composite requires at least {minimum} interfaces; only matched {len(selection.items)}."
+        ]
+    else:
+        status = "WEAK" if selection.weak_candidates else "NONE"
+        lines = [
+            f"Intent match: {status} — no callable interfaces matched the requested {option}: "
+            f"{selection.need_summary!r}. No skill generated."
+        ]
+    if selection.weak_candidates:
+        lines.append("Weak candidates for review only (generic terms or supporting fields):")
+        for item in selection.weak_candidates[:3]:
+            lines.append(f"- {item.interface.get('slug')}: {'; '.join(item.reasons)}")
+    lines.extend(
+        [
+            f"Check callable_capabilities.json and refine --{option} with a business term from "
+            "a route, handler or result.",
+            "Only after review, confirm interfaces with --selected-slugs or --selection-json.",
+        ]
+    )
+    raise ValueError("\n".join(lines))
+
+
 def plan_callable_bundle(
     target: Path,
     analysis: Path,
@@ -270,8 +297,7 @@ def plan_callable_bundle(
         max_interfaces=max_interfaces,
         selection_source=selection_source,
     )
-    if not selection.items:
-        raise ValueError("no callable interfaces matched the requested need")
+    _require_matches(selection, minimum=1, option="need")
 
     resolved_language = resolve_language(language, need_summary)
 
@@ -325,13 +351,7 @@ def plan_callable_composite(
         max_interfaces=max_interfaces,
         selection_source=selection_source,
     )
-    if not selection.items:
-        raise ValueError("no callable interfaces matched the requested goal")
-    if len(selection.items) < 2:
-        raise ValueError(
-            "callable-composite requires at least 2 interfaces; only matched "
-            f"{len(selection.items)} (use --selected-slugs to add more)"
-        )
+    _require_matches(selection, minimum=2, option="goal")
 
     steps = [
         CompositeStep(

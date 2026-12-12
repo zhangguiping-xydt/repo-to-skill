@@ -92,6 +92,8 @@ repo-to-skill generate ./my-legacy-system \
 
 With `--install`, a bundle that passes validation is copied into `~/.claude/skills/` and `~/.agents/skills/` so a coding agent can pick it up right away. Omit `--install` to only write the reviewable package under `--output`.
 
+**Check intent separately.** `Intent match` reports keyword evidence, not proof that the APIs meet the goal. `Validation: PASS` checks package structure and safety only. On `callable-multistack`, `Calculate workload` and `计算工作量` match, but `Calculate employee salary` only shares an action and an input. With `WEAK` or `NONE`, generation stops before writing or installing. Review any candidates in `callable_capabilities.json`, refine `--need` (composite: `--goal`), or confirm known interfaces with `--selected-slugs`.
+
 Or generate a read-only repository map skill:
 
 ```bash

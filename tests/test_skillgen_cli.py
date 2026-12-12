@@ -464,6 +464,129 @@ def test_generate_callable_bundle_from_need(tmp_path) -> None:
     assert "Validation: PASS" in result.stdout
 
 
+def _multistack_command(tmp_path: Path, mode: str = "callable-bundle") -> tuple[list[str], Path]:
+    repo = _callable_python_repo(tmp_path)
+    analysis, output = tmp_path / "analysis", tmp_path / "out"
+    assert runner.invoke(app, ["analyze", str(repo), "--output", str(analysis)]).exit_code == 0
+    args = [
+        "generate",
+        str(repo),
+        "--analysis",
+        str(analysis),
+        "--output",
+        str(output),
+        "--mode",
+        mode,
+        "--max-interfaces",
+        "3",
+    ]
+    return args, output
+
+
+@pytest.mark.parametrize("need", ["计算员工工作量", "计算工作量", "Calculate workload"])
+def test_multistack_bundle_has_business_evidence_for_each_tool(tmp_path, need) -> None:
+    args, output = _multistack_command(tmp_path)
+
+    result = runner.invoke(app, args + ["--need", need])
+
+    assert result.exit_code == 0, result.stdout
+    assert "Intent match: deterministic" in result.stdout
+    assert "Validation: PASS (package structure and safety" in result.stdout
+    (bundle,) = output.iterdir()
+    assert len(list((bundle / "tools").glob("*.tool.yaml"))) == 3
+    evidence = (bundle / "references/capability-selection.md").read_text(encoding="utf-8")
+    assert evidence.count("intent: workload") == 3
+    validated = runner.invoke(app, ["validate", str(bundle)])
+    assert validated.exit_code == 0
+    assert "package structure and safety" in validated.stdout
+    assert "not intent" in validated.stdout
+
+
+@pytest.mark.parametrize(
+    "need, status",
+    [
+        ("查询员工工资", "WEAK"),
+        ("计算员工工资", "WEAK"),
+        ("Look up employee salary", "WEAK"),
+        ("Calculate employee salary", "WEAK"),
+        ("查询工资", "NONE"),
+        ("Look up salary", "NONE"),
+        ("未收录的业务", "NONE"),
+    ],
+)
+def test_bundle_does_not_generate_or_install_without_intent(
+    tmp_path, monkeypatch, need, status
+) -> None:
+    args, output = _multistack_command(tmp_path)
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+    result = runner.invoke(app, args + ["--need", need, "--install"])
+
+    assert result.exit_code == 1, result.stdout
+    assert f"Intent match: {status}" in result.stdout
+    assert "callable_capabilities.json" in result.stdout
+    assert "--need" in result.stdout and "--selected-slugs" in result.stdout
+    if status == "WEAK":
+        assert "main-compute-workload" in result.stdout
+        assert "request_fields matched: employee" in result.stdout
+    else:
+        assert "workload" not in result.stdout
+    assert "Validation: PASS" not in result.stdout
+    assert not output.exists()
+    assert not home.exists()
+
+
+def test_selection_json_is_explicit_and_weak_retry_preserves_output(tmp_path) -> None:
+    args, output = _multistack_command(tmp_path)
+    selection = tmp_path / "selection.json"
+    data = {"need_summary": "查询员工工资", "selected_slugs": ["main-compute-workload"]}
+    selection.write_text(json.dumps(data), encoding="utf-8")
+
+    result = runner.invoke(app, args + ["--selection-json", str(selection)])
+
+    assert result.exit_code == 0, result.stdout
+    assert "Intent match: not evaluated (explicit slugs)" in result.stdout
+    (bundle,) = output.iterdir()
+    reference = bundle / "references/capability-selection.md"
+    original = reference.read_text(encoding="utf-8")
+    assert "selected by agent slug" in original
+    retry = runner.invoke(app, args + ["--need", "查询员工工资"])
+    assert retry.exit_code == 1
+    assert reference.read_text(encoding="utf-8") == original
+
+
+def test_composite_does_not_pad_one_match_with_weak_candidates(tmp_path) -> None:
+    args, output = _multistack_command(tmp_path, "callable-composite")
+
+    result = runner.invoke(app, args + ["--goal", "Calculate time length"])
+
+    assert result.exit_code == 1
+    assert "requires at least 2 interfaces; only matched 1" in result.stdout
+    assert "work-controller-calculate" in result.stdout
+    assert not output.exists()
+
+
+def test_composite_rejects_weak_chain_but_accepts_explicit_slugs(tmp_path) -> None:
+    args, output = _multistack_command(tmp_path, "callable-composite")
+    args += ["--goal", "Calculate employee salary"]
+
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "Intent match: WEAK" in result.stdout and "--goal" in result.stdout
+    assert not output.exists()
+
+    result = runner.invoke(
+        app, args + ["--selected-slugs", "main-compute-workload,calculate-work-load"]
+    )
+    assert result.exit_code == 0, result.stdout
+    assert "Intent match: not evaluated (explicit slugs)" in result.stdout
+    assert "Validation: PASS" in result.stdout
+    (composite,) = output.iterdir()
+    evidence = (composite / "references/composition.md").read_text(encoding="utf-8")
+    assert evidence.count("selected by agent slug") == 2
+
+
 def test_generate_callable_bundle_fails_for_unknown_selected_slug(tmp_path) -> None:
     repo = _callable_python_repo(tmp_path)
     analysis = tmp_path / "callable-analysis"

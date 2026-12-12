@@ -72,10 +72,24 @@ def test_plan_callable_bundle_selects_interfaces_from_need(tmp_path: Path) -> No
 
     assert plan.project_name == "corehr-businessprocess"
     assert plan.bundle_slug == "employee-job-transfer"
-    assert [item.interface["slug"] for item in plan.selection.items] == [
-        "job-transfer",
-        "employee-entry",
-    ]
+    assert [item.interface["slug"] for item in plan.selection.items] == ["job-transfer"]
+    assert [item.interface["slug"] for item in plan.selection.weak_candidates] == ["employee-entry"]
+
+
+def test_bundle_keeps_both_operations_when_both_requested(tmp_path: Path) -> None:
+    repo, analysis = _prepare(tmp_path)
+    plan = plan_callable_bundle(
+        repo,
+        analysis,
+        need="employee entry and job transfer",
+        selected_slugs=None,
+        selection_json=None,
+        max_interfaces=2,
+    )
+
+    assert {item.interface["slug"] for item in plan.selection.items} == {
+        "job-transfer", "employee-entry"
+    }
 
 
 def test_render_callable_bundle_creates_one_skill_with_multiple_tools(tmp_path: Path) -> None:
